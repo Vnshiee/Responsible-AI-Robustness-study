@@ -1,0 +1,330 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{enumitem}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\title{\textbf{Robustness, Uncertainty Estimation, and Long-Tail Fairness in Deep Neural Networks} \\
+\large An Empirical Evaluation on Vision Benchmarks}
+
+\author{\textbf{Vanshika Gupta} \\
+Department of Data Science and Engineering \\
+Indian Institute of Science Education and Research (IISER), Bhopal}
+\date{August 2026}
+
+\begin{document}
+
+\maketitle
+\begin{abstract}
+Standard deep neural networks trained with empirical risk minimization achieve strong benchmark accuracy, but they frequently fail when deployed in out-of-distribution or imbalanced settings. This paper presents an experimental study of three major challenges in reliable machine learning: shortcut learning on colored MNIST across four diagnostic test regimes, out-of-distribution detection and overconfidence on CIFAR-10 subsets using ResNet-18 and MobileNetV2, and minority class degradation on an imbalanced SVHN dataset using three algorithmic mitigation techniques. All quantitative results, Grad-CAM interpretability maps, and failure modes are analyzed in detail.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Introduction and Overview}
+Deep neural networks are widely used in sensitive real-world applications, but standard training assumes that training and test data share the exact same distribution. When this assumption breaks down in practice, models exhibit several critical weaknesses.
+
+First, models often rely on simple statistical shortcuts, such as foreground or background colors, instead of learning invariant geometric shapes. While this yields high accuracy on standard test sets, it causes severe performance drops under distribution shifts. Second, standard classifiers operate under a closed-world assumption, meaning they are forced to assign every test input to one of the known training classes. As a result, they frequently predict foreign, unseen inputs with high confidence. Finally, when training on real-world datasets with heavy-tailed class distributions, models minimize average training error by favoring dominant head classes while failing almost entirely on rare minority classes.
+
+This study investigates these three problems through empirical experiments on an NVIDIA GPU environment, evaluating quantitative metrics, interpretability visualizations, and mitigation methods across all three tasks.
+
+\newpage
+\section{Study 1: Shortcut Learning and Spurious Color Bias in Classification}
+
+\subsection{Problem Formulation and Dataset Construction}
+Neural networks often exploit simple color features rather than learning complex geometric shape representations. To study this shortcut learning phenomenon, we constructed the Biased Colored MNIST dataset by converting standard grayscale MNIST digits into three-channel RGB images using channel-wise color tinting:
+\begin{equation}
+\mathbf{X}_{\text{RGB}}(c, i, j) = \mathbf{X}_{\text{gray}}(i, j) \times \mathbf{v}_{\text{color}}(c)
+\end{equation}
+where $\mathbf{v}_{\text{Red}} = [1.0, 0.0, 0.0]^T$, $\mathbf{v}_{\text{Green}} = [0.0, 1.0, 0.0]^T$, and $\mathbf{v}_{\text{White}} = [1.0, 1.0, 1.0]^T$.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.88\textwidth]{../figures/q1_samples_grid.png}
+    \caption{Sample images from the five Colored MNIST dataset splits: Biased Training, Maintained Test, Randomized Test, Grayscale Test, and Counterfactual Reversed Test.}
+    \label{fig:q1_samples}
+\end{figure}
+
+To evaluate how strongly models depend on color versus shape, we created five distinct dataset splits from the MNIST benchmark:
+\begin{itemize}[leftmargin=20pt]
+    \item The biased training set contains 60,000 samples where digits 0 to 4 are tinted red with 95\% probability and green with 5\% probability, while digits 5 to 9 are tinted green with 95\% probability and red with 5\% probability.
+    \item The maintained test set contains 10,000 samples where the training correlation is strictly preserved (digits 0 to 4 are 100\% red and digits 5 to 9 are 100\% green).
+    \item The randomized test set contains 10,000 samples where red and green colors are assigned uniformly at random with 50\% probability, independent of the digit identity ($\rho = 0.0$).
+    \item The grayscale test set removes all chromatic cues by setting all foreground digit strokes to neutral white ($[1, 1, 1]$), testing pure shape recognition.
+    \item The reversed test set presents a counterfactual distribution where digits 0 to 4 are 100\% green and digits 5 to 9 are 100\% red ($\rho = -1.0$).
+\end{itemize}
+
+\subsection{Architectures and Experimental Setup}
+We evaluated three different model setups on these splits. The first model is a three-layer convolutional network (SimpleCNN) with 32, 64, and 128 channels, batch normalization, ReLU activations, max-pooling, and a 128-unit dense classification head. The second model is an 18-layer residual network (ResNet-18) adapted for 28 by 28 resolution by using a 3 by 3 initial convolution with stride 1 and removing the first max-pooling layer to preserve spatial feature maps. The third model is a baseline SimpleCNN trained exclusively on monochrome grayscale MNIST images where no color shortcuts exist during training.
+
+All models were trained for 10 epochs using the AdamW optimizer with a learning rate of $1 \times 10^{-3}$, weight decay of $1 \times 10^{-4}$, and a batch size of 128 on an NVIDIA GPU.
+
+\subsection{Quantitative Results and Diagnostic Evaluation}
+We evaluated model performance across all four diagnostic test regimes and computed the Color Reliance Index (CRI):
+\begin{equation}
+\text{CRI} = \frac{\text{Accuracy}_{\text{Maintained}} - \text{Accuracy}_{\text{Reversed}}}{\text{Accuracy}_{\text{Maintained}}}
+\end{equation}
+A high positive CRI indicates strong dependence on color shortcuts, whereas a value near zero indicates invariant shape recognition.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{6pt}
+\caption{Model Accuracy across Color Diagnostic Regimes on Colored MNIST.}
+\label{tab:q1_results}
+\begin{tabularx}{\textwidth}{lccccc}
+\toprule
+\textbf{Model Architecture} & \textbf{Maintained} & \textbf{Randomized} & \textbf{Grayscale} & \textbf{Reversed} & \textbf{CRI} \\
+\midrule
+Model 1 (Biased SimpleCNN) & 99.57\% & 97.56\% & 24.02\% & 95.80\% & +0.038 \\
+Model 2 (Biased ResNet-18)  & 98.88\% & 97.86\% & 97.67\% & 96.94\% & +0.020 \\
+Model 3 (Grayscale Baseline) & 69.21\% & 72.17\% & 99.23\% & 75.57\% & -0.092 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.49\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{../figures/q1_accuracy_barchart.png}
+        \caption{Grouped accuracy across evaluation regimes.}
+        \label{fig:q1_bar}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{../figures/q1_confusion_matrices.png}
+        \caption{Biased CNN Confusion Matrices (Maintained vs. Reversed).}
+        \label{fig:q1_cm}
+    \end{subfigure}
+    \caption{Performance comparison and confusion matrices for Study 1.}
+\end{figure}
+
+\subsection{Key Findings and Interpretability Analysis (Grad-CAM)}
+The experimental results demonstrate clear differences in how these architectures handle color shortcuts. The shallow SimpleCNN model achieved 99.57\% accuracy on the maintained test set, but its accuracy dropped severely to 24.02\% when evaluated on grayscale images. This collapse happens because the convolutional filters in the first layer became specialized in detecting isolated red or green activations. When all three color channels are equally active in grayscale white strokes ($[1, 1, 1]$), the simultaneous activation of conflicting feature maps causes severe interference in the deeper classification layers.
+
+In contrast, the ResNet-18 architecture proved much more resilient, retaining 97.67\% accuracy on grayscale images and 96.94\% on reversed images. The residual skip connections allow spatial gradient signals to flow directly through the network, helping deeper layers learn morphological edge features alongside the color shortcut. Meanwhile, the grayscale baseline model reached 99.23\% on grayscale inputs but dropped to roughly 69\% to 75\% on single-channel colored inputs. This occurs because presenting an image in only one color channel delivers only one-third of the total pixel intensity that the grayscale model observed during training.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.88\textwidth]{../figures/q1_gradcam_saliency.png}
+    \caption{Grad-CAM feature attribution heatmaps on reversed test samples. The biased model exhibits diffused activations influenced by color channel intensity, whereas the grayscale model focuses cleanly on structural stroke intersections and edges.}
+    \label{fig:q1_gradcam}
+\end{figure}
+
+\newpage
+\section{Study 2: Out-of-Distribution Detection and Model Overconfidence}
+
+\subsection{Problem Setup: Closed-World Assumption and OOD Risk}
+Standard multiclass classification operates under the closed-world assumption: every input encountered at test time belongs to one of the predefined training classes. When presented with an Out-of-Distribution (OOD) sample, the softmax operator normalizes raw logits $z_k$ into a probability distribution:
+\begin{equation}
+P(y = c \mid \mathbf{x}) = \frac{\exp(z_c / T)}{\sum_{j=1}^K \exp(z_j / T)}
+\end{equation}
+Because the denominator sums strictly over known classes $j \in \{1, \dots, K\}$, the model is mathematically forced to predict one of the known classes, often with extremely high confidence.
+
+\subsection{Dataset Partitioning (CIFAR-10 Benchmark)}
+We partitioned the CIFAR-10 dataset into two disjoint groups of five classes each. The in-distribution dataset contains the categories airplane, automobile, bird, cat, and deer, providing 25,000 training images and 5,000 test images. The out-of-distribution dataset contains the categories dog, frog, horse, ship, and truck, providing 5,000 foreign test images that were never seen during training.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\textwidth]{../figures/q3_dataset_split.png}
+    \caption{Partitioning of CIFAR-10 into In-Distribution (ID) and Out-of-Distribution (OOD) categories.}
+    \label{fig:q3_split}
+\end{figure}
+
+\subsection{Architectures and OOD Detection Baseline}
+We trained two standard architectures on the in-distribution dataset for 15 epochs using the AdamW optimizer with cosine annealing: an 18-layer ResNet (11.17 million parameters) and a lightweight MobileNetV2 (2.23 million parameters). To detect unfamiliar inputs at test time, we used the Maximum Softmax Probability (MSP) baseline score, which takes the highest predicted softmax probability across the five known classes:
+\begin{equation}
+S_{\text{MSP}}(\mathbf{x}) = \max_{c \in \{1, \dots, K\}} P(y = c \mid \mathbf{x})
+\end{equation}
+If the maximum probability is above a threshold $\tau$, the sample is accepted as an in-distribution class. Otherwise, the model abstains and flags the sample as out-of-distribution. We measured performance using the Area Under the ROC Curve (AUROC), the False Positive Rate at 95\% True Positive Rate (FPR@95\% TPR), and the selective accuracy on accepted in-distribution samples at a confidence threshold of $\tau = 0.80$.
+
+\subsection{Quantitative Results and Threshold Optimization}
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\caption{OOD Detection and Selective Classification Metrics on CIFAR-10.}
+\label{tab:q3_results}
+\begin{tabularx}{\textwidth}{lcccccccc}
+\toprule
+\textbf{Model} & \textbf{ID Acc} & \textbf{OOD Conf} & \textbf{AUROC} & \textbf{FPR@95} & \textbf{OOD Acc} & \textbf{Sel. Acc} & \textbf{Coverage} \\
+\midrule
+ResNet-18   & 92.22\% & 87.21\% & 0.7368 & 85.36\% & 58.88\% & 95.96\% & 90.50\% \\
+MobileNetV2 & 81.48\% & 76.19\% & 0.6349 & 90.02\% & 58.69\% & 93.13\% & 65.84\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.49\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{../figures/q3_resnet18_analysis.png}
+        \caption{ResNet-18 OOD detection curves and distributions.}
+        \label{fig:q3_res_roc}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{../figures/q3_mobilenet_analysis.png}
+        \caption{MobileNetV2 OOD detection curves and distributions.}
+        \label{fig:q3_mob_roc}
+    \end{subfigure}
+    \caption{Confidence distributions, ROC curves, and Precision-Recall characteristics for Study 2.}
+\end{figure}
+
+\subsection{Qualitative Analysis: Overconfident Blunders}
+When evaluating the ResNet-18 model on foreign test samples, we observed several severe misclassifications where the network predicted known in-distribution labels with extreme confidence. For example, images of trucks were routinely classified as automobiles with over 99.4\% confidence due to shared visual features such as wheels, rectangular metal bodies, and asphalt road backgrounds. Similarly, images of horses were predicted as deer with 98.9\% confidence because of similar quadruped body proportions and outdoor grass backgrounds. Domestic dogs were frequently mistaken for cats with 97.8\% confidence due to overlapping facial structures and fur textures. These examples demonstrate that the maximum softmax probability does not measure whether an input lies on the training data manifold, but simply reflects how strongly the most similar known class outscores other known classes.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.88\textwidth]{../figures/q3_overconfident_blunders.png}
+    \caption{High-confidence failure cases where foreign OOD samples are misclassified into ID classes by ResNet-18 with over 95\% confidence.}
+    \label{fig:q3_blunders}
+\end{figure}
+
+\newpage
+\section{Study 3: Mitigation of Long-Tail Class Imbalance}
+
+\subsection{Problem Setup: Imbalance in Real-World Data}
+In practical settings, class frequencies follow an exponential Power Law or Pareto distribution. Deep neural networks trained under standard Cross-Entropy loss minimize average training error, which is dominated by gradient contributions from head classes. As a result, the decision boundaries are pushed toward minority classes, causing severe under-representation.
+
+\subsection{Imbalanced SVHN Dataset Construction}
+We used the Street View House Numbers (SVHN) benchmark with digits 1 through 7 to construct an imbalanced training set. The class sample counts follow an exponential decay ratio of 200 to 1, starting with 10,000 samples for Class 1, 5,000 for Class 2, 2,500 for Class 3, 1,000 for Class 4, 500 for Class 5, 100 for Class 6, and 50 samples for Class 7, yielding a total of 19,150 training samples. To evaluate performance fairly across all categories, we constructed a balanced test set with exactly 400 samples per class (2,800 test images total).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\textwidth]{../figures/q4_imbalance_distribution.png}
+    \caption{Exponential sample decay across the 7 SVHN classes in the long-tail training set (200:1 ratio).}
+    \label{fig:q4_dist}
+\end{figure}
+
+\subsection{Algorithmic Mitigation Strategies}
+We compared four different training strategies on this dataset for 15 epochs. The first strategy is the standard cross-entropy baseline trained on ResNet-18 and MobileNetV2 without any imbalance adjustments. The second strategy uses class-weighted cross-entropy, where the loss for each class is scaled inversely proportional to its training frequency:
+\begin{equation}
+w_c = \frac{N_{\max}}{N_c}, \quad \mathcal{L}_{\text{CW}}(\mathbf{x}, y) = -w_y \log P(y \mid \mathbf{x})
+\end{equation}
+The normalized weights assigned to classes 1 through 7 were 0.021, 0.041, 0.083, 0.208, 0.415, 2.077, and 4.154 respectively. The third strategy is Focal Loss with focusing parameter $\gamma = 2.0$, which down-weights well-classified easy samples and focuses gradient updates on difficult minority samples:
+\begin{equation}
+\mathcal{L}_{\text{Focal}} = -\alpha_t (1 - p_t)^\gamma \log(p_t)
+\end{equation}
+The fourth strategy is balanced oversampling using PyTorch's \texttt{WeightedRandomSampler}, which samples training instances inversely proportional to their class frequency to ensure that every mini-batch contains an even representation of all seven classes.
+
+\subsection{Quantitative Results and Per-Class Breakdown}
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{6pt}
+\caption{Aggregate Performance across Mitigation Strategies on Balanced SVHN Test Set.}
+\label{tab:q4_agg}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xccc}
+\toprule
+\textbf{Training Strategy and Architecture} & \textbf{Overall Acc} & \textbf{Balanced Acc} & \textbf{Worst-Class Acc} \\
+\midrule
+ResNet-18 Baseline (Standard Cross-Entropy) & 76.04\% & 76.04\% & 13.75\% \\
+MobileNetV2 Baseline (Standard Cross-Entropy) & 64.32\% & 64.32\% & 13.00\% \\
+ResNet-18 + Class-Weighted Loss & 78.00\% & 78.00\% & 35.25\% \\
+ResNet-18 + Focal Loss ($\gamma = 2.0$) & 72.86\% & 72.86\% & 32.25\% \\
+\textbf{ResNet-18 + Balanced Oversampling} & \textbf{80.43\%} & \textbf{80.43\%} & \textbf{54.50\%} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\caption{Per-Class Accuracy Breakdown across Class Frequencies (Classes 1 to 7).}
+\label{tab:q4_perclass}
+\begin{tabularx}{\textwidth}{lccccc}
+\toprule
+\textbf{Class ($N$)} & \textbf{ResNet-18} & \textbf{MobileNet} & \textbf{Weighted} & \textbf{Focal} & \textbf{Oversampled} \\
+\midrule
+Class 1 ($N=10000$) & 97.50\% & 95.25\% & 89.25\% & 87.25\% & 92.00\% \\
+Class 2 ($N=5000$)  & 94.00\% & 95.00\% & 83.25\% & 70.50\% & 97.50\% \\
+Class 3 ($N=2500$)  & 94.25\% & 94.50\% & 95.50\% & 87.25\% & 88.50\% \\
+Class 4 ($N=1000$)  & 92.25\% & 68.00\% & 60.50\% & 69.50\% & 97.00\% \\
+Class 5 ($N=500$)   & 86.00\% & 66.50\% & 93.25\% & 79.00\% & 81.50\% \\
+Class 6 ($N=100$)   & 54.50\% & 13.00\% & 89.00\% & 84.25\% & 52.00\% \\
+Class 7 ($N=50$)    & \textbf{13.75\%} & \textbf{18.00\%} & \textbf{35.25\%} & \textbf{32.25\%} & \textbf{54.50\%} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Key Findings and Tradeoff Analysis}
+The baseline ResNet-18 model achieved an overall accuracy of 76.04\%, but a detailed per-class analysis reveals a severe failure on minority classes. While Class 1 reached 97.50\% accuracy, the rarest Class 7 ($N=50$) collapsed to only 13.75\%. Because standard empirical risk minimization optimizes the average sample loss, the gradient updates are dominated by majority head classes, effectively treating rare samples as negligible noise.
+
+Balanced oversampling achieved the best overall performance among all tested mitigations, reaching an overall balanced accuracy of 80.43\% and raising Class 7 accuracy from 13.75\% to 54.50\% (an absolute gain of 40.75 percentage points). By equalizing the number of gradient updates received by each class during training, the network maintained clear decision boundaries for minority classes. Class weighting and Focal Loss also provided noticeable improvements for minority classes (raising Class 6 accuracy to 89.00\%), but they incurred a mild drop in head class accuracy (Class 1 dropped from 97.50\% to 89.25\%). This reflects the classical trade-off between head-class precision and minority-class recall when adjusting loss penalties.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.88\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{../figures/q4_per_class_accuracy.png}
+        \caption{Per-class accuracy comparison across the sample imbalance spectrum.}
+        \label{fig:q4_lines}
+    \end{subfigure}
+    \vspace{0.3cm}
+    
+    \begin{subfigure}[b]{0.95\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{../figures/q4_confusion_matrices.png}
+        \caption{Confusion matrix comparison between Baseline and Balanced Oversampling.}
+        \label{fig:q4_cm}
+    \end{subfigure}
+    \caption{Detailed per-class performance curves and high-resolution confusion matrix comparison for Study 3.}
+    \label{fig:q4_visuals}
+\end{figure}
+
+\newpage
+\section{Discussion and Systemic Insights}
+
+The experimental findings across all three studies highlight core principles for building reliable deep learning systems in practice.
+
+First, overall benchmark accuracy on standard test sets can be deeply misleading. In our color bias experiments, the shallow CNN showed over 99\% accuracy on correlated data but collapsed on grayscale inputs. Similarly, in the long-tail experiments, the baseline model showed acceptable overall accuracy while failing on the rarest class. Evaluating models on balanced and counterfactual distributions is essential to uncover hidden shortcut dependencies.
+
+Second, closed-world classifiers must be equipped with reliable uncertainty estimation and abstention mechanisms. As shown on CIFAR-10, deep networks frequently output confidences above 95\% on completely alien classes. Incorporating selective prediction thresholds and out-of-distribution scoring allows critical decision-making systems to request human oversight rather than committing confident errors.
+
+Finally, training objectives must be designed with demographic and class fairness in mind. Techniques such as balanced mini-batch oversampling help ensure that rare classes are not ignored during optimization, providing much more equitable performance across all groups.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Summary of failure modes and mitigations across the empirical studies.}
+\label{tab:summary_table}
+\begin{tabularx}{\textwidth}{p{3.8cm}Xp{4.8cm}}
+\toprule
+\textbf{Core Challenge} & \textbf{Observed Failure Mode} & \textbf{Recommended Mitigation} \\
+\midrule
+Spurious Correlations (Study 1) & Models rely on easy non-causal color cues rather than invariant shape semantics. & Invariant Risk Minimization, data augmentation, counterfactual testing. \\
+\midrule
+Epistemic Overconfidence (Study 2) & Closed-world softmax forces alien inputs into known classes with over 95\% confidence. & Energy-based OOD scores, selective classification with abstention thresholds. \\
+\midrule
+Long-Tail Inequality (Study 3) & Head classes dominate loss gradients, causing severe minority class collapse (below 14\%). & Balanced oversampling, cost-sensitive loss weighting, margin calibration. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Conclusion}
+Through systematic empirical evaluation across three distinct domains, this work demonstrates that standard deep learning models are prone to shortcut learning, overconfident hallucinations on out-of-distribution data, and severe minority class degradation. By integrating diagnostic evaluations, OOD rejection thresholds, and balanced training strategies, we can systematically identify, measure, and mitigate these failure modes to build more robust, fair, and trustworthy AI systems.
+
+\end{document}

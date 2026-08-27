@@ -1,0 +1,43 @@
+# Virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+
+# Raw assignment & scratch workspace files
+Code/
+Assignment.pdf
+understand.md
+guideQ1.md
+guideQ3.md
+guideQ4.md
+ResAI_Ass1.ipynb
+
+# Root duplicate assets (organized under figures/ and report/)
+/q1_*.png
+/q3_*.png
+/q4_*.png
+/report.aux
+/report.log
+/report.out
+/report.toc
+/report.tex
+
+# Large archives and video recordings (>100MB GitHub limit)
+*.zip
+*.tar.gz
+*.mkv
+*.mp4
+*.avi
+
+# LaTeX auxiliary files
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
